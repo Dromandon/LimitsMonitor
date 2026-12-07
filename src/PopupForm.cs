@@ -171,7 +171,7 @@ internal sealed class PopupForm : Form
             Separator();
         }
 
-        foreach (var s in _snaps)
+        foreach (var s in _config.Shown(_snaps))
         {
             Text(s.Title, head, Palette.Fg, pad, y, w);
             var meta = new List<string>();

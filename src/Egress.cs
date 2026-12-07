@@ -30,6 +30,36 @@ public sealed class AppConfig
     public bool TaskbarStrip { get; set; } = true;
     /// <summary>Strip look: table, rings, pills, numbers, minimal (see TaskbarStrip.Styles).</summary>
     public string StripStyle { get; set; } = "table";
+    /// <summary>
+    /// Which limits the strip shows for each service: "both" (5 hours and week), "short" (5 hours),
+    /// "long" (week, or 30 days on Codex Free) or "tightest" (whichever of the two has less left).
+    /// A service that has only one of them shows that one.
+    /// </summary>
+    public string StripLimits { get; set; } = "both";
+    /// <summary>Services hidden from the strip, the popup and the tray tooltip: claude, codex, antigravity.</summary>
+    public List<string> HiddenProviders { get; set; } = new();
+
+    /// <summary>Limit choices for <see cref="StripLimits"/>, with their menu names.</summary>
+    public static readonly (string Id, string Name)[] LimitModes =
+    {
+        ("both", "5 часов и неделя"),
+        ("short", "Только 5-часовые"),
+        ("long", "Только недельные"),
+        ("tightest", "Самый жёсткий из двух"),
+    };
+
+    public bool IsShown(string providerId) =>
+        !HiddenProviders.Any(h => string.Equals(h, providerId, StringComparison.OrdinalIgnoreCase));
+
+    public List<ProviderSnapshot> Shown(IEnumerable<ProviderSnapshot> snaps) => snaps.Where(s => IsShown(s.Id)).ToList();
+
+    /// <summary>A copy with another strip style (for previews).</summary>
+    public AppConfig WithStyle(string style)
+    {
+        var c = (AppConfig)MemberwiseClone();
+        c.StripStyle = style;
+        return c;
+    }
 
     /// <summary>Close Claude when Anthropic sees us from a blocked country (or the VPN adapter disappears).</summary>
     public bool LeakGuard { get; set; } = true;

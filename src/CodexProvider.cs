@@ -6,7 +6,8 @@ namespace LMonitor;
 /// <summary>
 /// Codex (CLI or the desktop app) logs every session to ~/.codex/sessions/**/*.jsonl.
 /// "token_count" events carry rate_limits.primary/secondary with used_percent,
-/// window_minutes and resets_at. We read the newest one.
+/// window_minutes and resets_at. We read the newest one. Paid plans have primary = 5 hours and
+/// secondary = week; the free plan has a single 30-day primary window.
 /// </summary>
 public static class CodexProvider
 {
@@ -91,8 +92,9 @@ public static class CodexProvider
             if (rl[key] is not JsonObject w || J.Num(w["used_percent"]) is not double used) continue;
             var reset = J.Time(w["resets_at"]);
             double remaining = reset is { } r && r <= now ? 100 : Math.Clamp(100 - used, 0, 100);
-            snap.Windows.Add(new QuotaWindow(Fmt.WindowLabel(J.Num(w["window_minutes"])), remaining,
-                reset is { } rr && rr > now ? rr : null));
+            var minutes = J.Num(w["window_minutes"]);
+            snap.Windows.Add(new QuotaWindow(Fmt.WindowLabel(minutes), remaining,
+                reset is { } rr && rr > now ? rr : null, minutes));
         }
 
         if (J.Str(rl["rate_limit_reached_type"]) is string reached)

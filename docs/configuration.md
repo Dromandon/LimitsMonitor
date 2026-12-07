@@ -14,6 +14,8 @@
   "Autostart": true,
   "TaskbarStrip": true,
   "StripStyle": "table",
+  "StripLimits": "both",
+  "HiddenProviders": [],
   "LeakGuard": true,
   "KillOnVpnDrop": true,
   "GuardSeconds": 15,
@@ -30,6 +32,8 @@
 | `Autostart` | `true` | Запуск вместе с Windows. Меню: «Запускать вместе с Windows» |
 | `TaskbarStrip` | `true` | Показывать полоску на панели задач. Меню: «Полоска на панели задач» |
 | `StripStyle` | `table` | Вид полоски, см. ниже. Меню: «Вид полоски» |
+| `StripLimits` | `both` | Какие лимиты каждого сервиса рисовать на полоске: `both` — 5 часов и неделя, `short` — только 5-часовые, `long` — только недельные (у Codex Free — 30 дней), `tightest` — тот из двух, где осталось меньше. Если у сервиса лимит один, показывается он. Меню: «Какие лимиты показывать» |
+| `HiddenProviders` | `[]` | Скрытые сервисы: `claude`, `codex`, `antigravity`. Их нет ни на полоске, ни в окне, ни в подсказке значка. Меню: «Какие лимиты показывать» |
 | `LeakGuard` | `true` | [Защита от утечки](leak-guard.md). Меню: «Защита от утечки VPN» |
 | `KillOnVpnDrop` | `true` | Считать утечкой пропажу VPN-адаптера, не дожидаясь проверки страны |
 | `GuardSeconds` | `15` | Как часто проверять страну, когда защита включена, секунд (от 5 до 300) |

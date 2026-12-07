@@ -71,14 +71,18 @@ internal static class Program
         }
         if (Array.IndexOf(args, "--render-strips") is int si and >= 0 && si + 1 < args.Length)
         {
-            // Dev aid: every taskbar-strip style, normal and leaking, on one PNG (optional scale after the path).
+            // Dev aid: every taskbar-strip style, normal and leaking, on one PNG (optional scale after the path;
+            // "--demo" for made-up data, "--limits <both|short|long|tightest>" to override the config).
             ApplicationConfiguration.Initialize();
             float scale = si + 2 < args.Length && float.TryParse(args[si + 2], System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out var sc) ? sc : 1f;
-            var snaps = new List<ProviderSnapshot> { ClaudeProvider.Read(), CodexProvider.Read(),
+            bool demo = args.Contains("--demo");
+            var snaps = demo ? DemoData.Snapshots() : new List<ProviderSnapshot> { ClaudeProvider.Read(), CodexProvider.Read(),
                 Task.Run(() => AntigravityProvider.ReadAsync()).GetAwaiter().GetResult() };
-            var egress = Task.Run(() => Egress.CheckAsync()).GetAwaiter().GetResult();
-            TaskbarStrip.RenderStyleSheet(args[si + 1], snaps, egress, scale);
+            var egress = demo ? DemoData.Egress() : Task.Run(() => Egress.CheckAsync()).GetAwaiter().GetResult();
+            var cfg = demo ? new AppConfig() : AppConfig.Load();
+            if (Array.IndexOf(args, "--limits") is int li and >= 0 && li + 1 < args.Length) cfg.StripLimits = args[li + 1];
+            TaskbarStrip.RenderStyleSheet(args[si + 1], snaps, egress, scale, cfg);
             return 0;
         }
         if (Array.IndexOf(args, "--render-picker") is int pi and >= 0 && pi + 1 < args.Length)

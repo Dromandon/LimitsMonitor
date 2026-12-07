@@ -65,8 +65,19 @@ internal sealed class TaskbarStrip : Form
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
-        if (e.Button == MouseButtons.Left) Clicked?.Invoke();
-        else if (e.Button == MouseButtons.Right) RightClicked?.Invoke();
+        // Posted, not called: the menu's modal loop must not run inside a message Explorer is waiting on.
+        if (e.Button == MouseButtons.Left) BeginInvoke(() => Clicked?.Invoke());
+        else if (e.Button == MouseButtons.Right) BeginInvoke(() => RightClicked?.Invoke());
+    }
+
+    private const int WM_CONTEXTMENU = 0x007B, WM_NCRBUTTONUP = 0x00A5;
+
+    protected override void WndProc(ref Message m)
+    {
+        // DefWindowProc forwards WM_CONTEXTMENU from a child window to its parent — here the taskbar,
+        // which then shows Windows' own taskbar menu. We show ours instead, so swallow it.
+        if (m.Msg is WM_CONTEXTMENU or WM_NCRBUTTONUP) { m.Result = IntPtr.Zero; return; }
+        base.WndProc(ref m);
     }
 
     public void SetData(IReadOnlyList<ProviderSnapshot> snaps, EgressReport? egress, AppConfig config, LeakGuard.GuardState guard)
@@ -155,13 +166,55 @@ internal sealed class TaskbarStrip : Form
 
     // ---- data --------------------------------------------------------------------------------
 
-    private sealed record Meter(double? Pct)
+    private sealed record Meter(double? Pct, string Label)
     {
         public string Text => Pct is double p ? $"{p:0}%" : "—";
     }
 
-    private Meter M(string id, int index) =>
-        new(_snaps.FirstOrDefault(s => s.Id == id)?.Windows.ElementAtOrDefault(index)?.RemainingPercent);
+    /// <summary>One service on the strip: one or two meters (short window first).</summary>
+    private sealed record Group(string Name, string Abbr, Color Brand, IReadOnlyList<Meter> Meters)
+    {
+        public bool Pair => Meters.Count > 1;
+        public double? Tightest => Meters.Where(m => m.Pct is not null).Select(m => m.Pct).Min();
+    }
+
+    private static readonly (string Id, string Name, string Abbr, Color Brand)[] Services =
+    {
+        ("claude", "Claude", "C", Color.FromArgb(217, 119, 87)),
+        ("codex", "Codex", "Cx", Color.FromArgb(16, 163, 127)),
+        ("antigravity", "AG", "AG", Color.FromArgb(66, 133, 244)),
+    };
+
+    /// <summary>The services to draw, in a fixed order, with the meters the config asks for.</summary>
+    private List<Group> Groups()
+    {
+        var list = new List<Group>();
+        foreach (var (id, name, abbr, brand) in Services)
+        {
+            if (!_config.IsShown(id)) continue;
+            var snap = _snaps.FirstOrDefault(s => s.Id == id);
+            if (snap is null && _snaps.Count > 0) continue; // not installed (before the first load: placeholders)
+            list.Add(new Group(name, abbr, brand, MetersFor(snap)));
+        }
+        return list;
+    }
+
+    private List<Meter> MetersFor(ProviderSnapshot? snap)
+    {
+        static Meter Mk(QuotaWindow? w) => new(w?.RemainingPercent, Fmt.MeterLabel(w?.Minutes));
+        var s = snap?.ShortWindow;
+        var l = snap?.LongWindow;
+        switch (_config.StripLimits)
+        {
+            case "short": return new() { Mk(s ?? l) };
+            case "long": return new() { Mk(l ?? s) };
+            case "tightest":
+                if (s is null || l is null) return new() { Mk(s ?? l) };
+                return new() { Mk((l.RemainingPercent ?? 101) < (s.RemainingPercent ?? 101) ? l : s) };
+            default:
+                return s is not null && l is not null ? new() { Mk(s), Mk(l) } : new() { Mk(s ?? l) };
+        }
+    }
 
     private bool Leak => _guard == LeakGuard.GuardState.Leak ||
                          (_egress is not null && _egress.All.Any(p => _config.IsBlocked(p.Country)));
@@ -255,11 +308,13 @@ internal sealed class TaskbarStrip : Form
         int x = P(10), gap = P(16), inner = P(6);
         int vw = showValue ? TW("100%", vf) : 0, vInner = showValue ? inner : 0;
 
-        void Group(string l1, Meter a, string l2, Meter b)
+        void Column(List<(string label, Meter m)> rows)
         {
-            int lw = Math.Max(TW(l1, lf), TW(l2, lf));
-            foreach (var (label, m, y) in new[] { (l1, a, y1), (l2, b, y2) })
+            int lw = rows.Max(r => TW(r.label, lf));
+            for (int i = 0; i < rows.Count; i++)
             {
+                var (label, m) = rows[i];
+                int y = rows.Count == 1 ? h / 2 : i == 0 ? y1 : y2;
                 Txt(label, lf, x, y, _muted);
                 int bx = x + lw + inner;
                 if (_g is not null) meter(bx, y, m);
@@ -268,8 +323,23 @@ internal sealed class TaskbarStrip : Form
             x += lw + inner + meterW + vInner + vw + gap;
         }
 
-        Group("Claude", M("claude", 0), "неделя", M("claude", 1));
-        Group("Codex", M("codex", 0), "AG", M("antigravity", 0));
+        // A service with two limits takes a column (name / "неделя"); two single-limit services share one.
+        (string, Meter)? pending = null;
+        foreach (var grp in Groups())
+        {
+            if (grp.Pair)
+            {
+                if (pending is { } p) { Column(new() { p }); pending = null; }
+                Column(new() { (grp.Name, grp.Meters[0]), (grp.Meters[1].Label, grp.Meters[1]) });
+            }
+            else if (pending is { } p)
+            {
+                Column(new() { p, (grp.Name, grp.Meters[0]) });
+                pending = null;
+            }
+            else pending = (grp.Name, grp.Meters[0]);
+        }
+        if (pending is { } last) Column(new() { last });
 
         string top = Leak ? "УТЕЧКА" : "VPN";
         int d = P(7);
@@ -309,16 +379,20 @@ internal sealed class TaskbarStrip : Form
             return cx + Math.Max(nw, vwid);
         }
 
-        // Claude
-        Ring(x, cy, d, stroke, M("claude", 0));
-        float off = stroke + 1.5f * _s;
-        Ring(x + off, cy, d - 2 * off, stroke, M("claude", 1));
-        x = Caption(x + d + inner, "Claude", vx => Pair(vx, y2, vf, sep, M("claude", 0), M("claude", 1))) + gap;
-
-        foreach (var (name, m) in new[] { ("Codex", M("codex", 0)), ("AG", M("antigravity", 0)) })
+        foreach (var grp in Groups())
         {
-            Ring(x, cy, d, stroke, m);
-            x = Caption(x + d + inner, name, vx => vx == int.MinValue ? TW(m.Text, vf) : Txt(m.Text, vf, vx, y2, Col(m))) + gap;
+            var a = grp.Meters[0];
+            Ring(x, cy, d, stroke, a);
+            if (grp.Pair)
+            {
+                // Two concentric rings: 5 hours outside, week inside.
+                var b = grp.Meters[1];
+                float off = stroke + 1.5f * _s;
+                Ring(x + off, cy, d - 2 * off, stroke, b);
+                x = Caption(x + d + inner, grp.Name, vx => Pair(vx, y2, vf, sep, a, b)) + gap;
+            }
+            else
+                x = Caption(x + d + inner, grp.Name, vx => vx == int.MinValue ? TW(a.Text, vf) : Txt(a.Text, vf, vx, y2, Col(a))) + gap;
         }
 
         // VPN: a filled disc with the country inside.
@@ -387,13 +461,18 @@ internal sealed class TaskbarStrip : Form
             return w;
         }
 
-        double? Min(params Meter[] ms) => ms.Where(m => m.Pct is not null).Select(m => m.Pct).Min();
-
-        var c5 = M("claude", 0); var cw = M("claude", 1);
-        var tight = Min(c5, cw);
-        Tile("Claude", _fg, tight, tight is double t ? Palette.ForRemaining(t) : _muted, vx => Pair(vx, cy, vf, sf, c5, cw, _fg));
-        foreach (var (name, m) in new[] { ("Codex", M("codex", 0)), ("AG", M("antigravity", 0)) })
-            Tile(name, _fg, m.Pct, Col(m), vx => vx == int.MinValue ? TW(m.Text, vf) : Txt(m.Text, vf, vx, cy, _fg));
+        foreach (var grp in Groups())
+        {
+            var tight = grp.Tightest;
+            var a = grp.Meters[0];
+            if (grp.Pair)
+            {
+                var b = grp.Meters[1];
+                Tile(grp.Name, _fg, tight, tight is double t ? Palette.ForRemaining(t) : _muted, vx => Pair(vx, cy, vf, sf, a, b, _fg));
+            }
+            else
+                Tile(grp.Name, _fg, a.Pct, Col(a), vx => vx == int.MinValue ? TW(a.Text, vf) : Txt(a.Text, vf, vx, cy, _fg));
+        }
         string vpnText = Leak ? $"УТЕЧКА {Country}" : Country;
         Tile("VPN", _fg, 100, VpnColor, vx => vx == int.MinValue ? TW(vpnText, vf) : Txt(vpnText, vf, vx, cy, _fg));
         return x - gap + P(8);
@@ -421,13 +500,21 @@ internal sealed class TaskbarStrip : Form
             x += sepGap;
         }
 
-        var c5 = M("claude", 0); var cw = M("claude", 1);
-        Cell(c5.Text, Col(c5), "Claude 5 ч", _muted);
-        Cell(cw.Text, Col(cw), "неделя", _muted);
-        Sep();
-        var cx = M("codex", 0); Cell(cx.Text, Col(cx), "Codex", _muted);
-        var ag = M("antigravity", 0); Cell(ag.Text, Col(ag), "AG", _muted);
-        Sep();
+        var groups = Groups();
+        for (int i = 0; i < groups.Count; i++)
+        {
+            var grp = groups[i];
+            if (i > 0 && (grp.Pair || groups[i - 1].Pair)) Sep();
+            var a = grp.Meters[0];
+            if (grp.Pair)
+            {
+                var b = grp.Meters[1];
+                Cell(a.Text, Col(a), $"{grp.Name} {a.Label}".TrimEnd(), _muted);
+                Cell(b.Text, Col(b), b.Label, _muted);
+            }
+            else Cell(a.Text, Col(a), grp.Name, _muted);
+        }
+        if (groups.Count > 0) Sep();
         Cell(Country, VpnColor, Leak ? "УТЕЧКА" : "VPN", Leak ? Palette.Red : _muted);
         return x - col + P(8);
     }
@@ -482,18 +569,19 @@ internal sealed class TaskbarStrip : Form
             x += sq + inner;
         }
 
-        var c5 = M("claude", 0); var cw = M("claude", 1);
-        Badge("C", Color.FromArgb(217, 119, 87));
-        int vw = Math.Max(TW(c5.Text, vf), TW(cw.Text, vf));
-        Txt(c5.Text, vf, x, y1, Col(c5), vw, HorizontalAlignment.Right);
-        Txt(cw.Text, vf, x, y2, Col(cw), vw, HorizontalAlignment.Right);
-        x += vw + gap;
-
-        foreach (var (name, c, m) in new[] { ("Cx", Color.FromArgb(16, 163, 127), M("codex", 0)),
-                                             ("AG", Color.FromArgb(66, 133, 244), M("antigravity", 0)) })
+        foreach (var grp in Groups())
         {
-            Badge(name, c);
-            x = Txt(m.Text, big, x, cy, Col(m)) + gap;
+            Badge(grp.Abbr, grp.Brand);
+            var a = grp.Meters[0];
+            if (grp.Pair)
+            {
+                var b = grp.Meters[1];
+                int vw = Math.Max(TW(a.Text, vf), TW(b.Text, vf));
+                Txt(a.Text, vf, x, y1, Col(a), vw, HorizontalAlignment.Right);
+                Txt(b.Text, vf, x, y2, Col(b), vw, HorizontalAlignment.Right);
+                x += vw + gap;
+            }
+            else x = Txt(a.Text, big, x, cy, Col(a)) + gap;
         }
 
         Badge(Country, VpnColor);
@@ -535,13 +623,20 @@ internal sealed class TaskbarStrip : Form
         }
         string N(Meter m) => m.Pct is double p ? $"{p:0}" : "—";
 
-        var c5 = M("claude", 0); var cw = M("claude", 1);
-        Dial(N(c5), c5.Pct, Col(c5), "Claude", _muted);
-        Dial(N(cw), cw.Pct, Col(cw), "неделя", _muted);
-        Sep();
-        var cx = M("codex", 0); Dial(N(cx), cx.Pct, Col(cx), "Codex", _muted);
-        var ag = M("antigravity", 0); Dial(N(ag), ag.Pct, Col(ag), "AG", _muted);
-        Sep();
+        var groups = Groups();
+        for (int i = 0; i < groups.Count; i++)
+        {
+            var grp = groups[i];
+            if (i > 0 && (grp.Pair || groups[i - 1].Pair)) Sep();
+            var a = grp.Meters[0];
+            Dial(N(a), a.Pct, Col(a), grp.Name, _muted);
+            if (grp.Pair)
+            {
+                var b = grp.Meters[1];
+                Dial(N(b), b.Pct, Col(b), b.Label, _muted);
+            }
+        }
+        if (groups.Count > 0) Sep();
         Dial(Country, 100, VpnColor, Leak ? "УТЕЧКА" : "VPN", Leak ? Palette.Red : _muted);
         return x - col + P(8);
     }
@@ -567,10 +662,10 @@ internal sealed class TaskbarStrip : Form
     {
         var now = DateTimeOffset.Now;
         var lines = new List<string>();
-        foreach (var s in _snaps)
+        foreach (var s in _config.Shown(_snaps))
         {
             if (s.Windows.Count == 0) { lines.Add($"{s.Title}: нет данных"); continue; }
-            foreach (var w in s.Windows.Take(3))
+            foreach (var w in s.Windows.Take(4))
                 lines.Add($"{s.Title} · {w.Label}: {w.RemainingPercent:0}%" +
                           (w.ResetsAt is { } r ? $", сброс через {Fmt.Until(r, now)}" : ""));
         }
@@ -599,8 +694,10 @@ internal sealed class TaskbarStrip : Form
     }
 
     /// <summary>Dev aid: every style, normal and leaking, on one sheet.</summary>
-    public static void RenderStyleSheet(string path, IReadOnlyList<ProviderSnapshot> snaps, EgressReport egress, float scale)
+    public static void RenderStyleSheet(string path, IReadOnlyList<ProviderSnapshot> snaps, EgressReport egress, float scale,
+                                        AppConfig? baseConfig = null)
     {
+        baseConfig ??= new AppConfig();
         var bg = Color.FromArgb(32, 32, 32);
         int h = (int)Math.Round(40 * scale), pad = (int)(16 * scale), capW = (int)(130 * scale);
         var leaked = egress with { ClaudeApi = egress.ClaudeApi with { Country = "RU" } };
@@ -608,7 +705,7 @@ internal sealed class TaskbarStrip : Form
         using var strip = new TaskbarStrip();
         foreach (var (id, name) in Styles)
         {
-            var cfg = new AppConfig { StripStyle = id };
+            var cfg = baseConfig.WithStyle(id);
             strip.SetData(snaps, egress, cfg, LeakGuard.GuardState.Ok);
             var ok = strip.RenderBitmap(h, bg, scale);
             strip.SetData(snaps, leaked, cfg, LeakGuard.GuardState.Leak);

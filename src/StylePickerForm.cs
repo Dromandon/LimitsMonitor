@@ -70,8 +70,7 @@ internal sealed class StylePickerForm : Form
         using var strip = new TaskbarStrip();
         foreach (var (id, name) in TaskbarStrip.Styles)
         {
-            var cfg = new AppConfig { StripStyle = id, BlockedCountries = d.Config.BlockedCountries };
-            strip.SetData(d.Snaps, d.Egress, cfg, d.Guard);
+            strip.SetData(d.Snaps, d.Egress, d.Config.WithStyle(id), d.Guard);
             _items.Add((id, name, strip.RenderBitmap(Px(40), d.TaskbarColor, S)));
         }
 

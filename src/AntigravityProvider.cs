@@ -10,13 +10,16 @@ namespace LMonitor;
 
 /// <summary>
 /// Antigravity runs a local "language_server.exe" that serves a Connect/JSON API on 127.0.0.1.
-/// GetUserStatus returns per-model quota info (remainingFraction, resetTime). The server needs
-/// the CSRF token it was launched with, which we read from its command line. Works only while
-/// Antigravity is running, so the last good result is cached on disk.
+/// RetrieveUserQuotaSummary returns the account's quota buckets: per model group a 5-hour and a
+/// weekly limit (window "5h" / "weekly", remainingFraction, resetTime). Older builds lack it; then
+/// GetUserStatus gives per-model quota info (5-hour only). GetUserStatus also has the plan name.
+/// The server needs the CSRF token it was launched with (discovery file or command line). Works
+/// only while Antigravity is running, so the last good result is cached on disk.
 /// </summary>
 public static partial class AntigravityProvider
 {
-    private const string Method = "/exa.language_server_pb.LanguageServerService/GetUserStatus";
+    private const string StatusMethod = "/exa.language_server_pb.LanguageServerService/GetUserStatus";
+    private const string SummaryMethod = "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary";
 
     private static readonly HttpClient Http = new(new SocketsHttpHandler
     {
@@ -51,12 +54,18 @@ public static partial class AntigravityProvider
             {
                 try
                 {
-                    var json = await CallAsync(baseUrl + Method, token);
-                    log?.Invoke($"{baseUrl} -> {(json is null ? "no json" : json.Length + " chars")}");
-                    if (json is null) continue;
-                    if (verbose) log?.Invoke("raw: " + Truncate(json, 600));
-                    var parsed = Parse(json);
-                    if (parsed.Windows.Count == 0) { lastError = "Ответ без квот"; continue; }
+                    var summaryJson = await CallAsync(baseUrl + SummaryMethod, token);
+                    log?.Invoke($"{baseUrl} summary -> {(summaryJson is null ? "no json" : summaryJson.Length + " chars")}");
+                    if (verbose && summaryJson is not null) log?.Invoke("summary raw: " + Truncate(summaryJson, 1200));
+                    var statusJson = await CallAsync(baseUrl + StatusMethod, token);
+                    log?.Invoke($"{baseUrl} status -> {(statusJson is null ? "no json" : statusJson.Length + " chars")}");
+                    if (summaryJson is null && statusJson is null) continue;
+
+                    var summary = summaryJson is null ? null : ParseSummary(summaryJson);
+                    var status = statusJson is null ? null : Parse(statusJson);
+                    var parsed = summary is { Windows.Count: > 0 } ? summary : status;
+                    if (parsed is null || parsed.Windows.Count == 0) { lastError = "Ответ без квот"; continue; }
+                    parsed.Plan ??= status?.Plan;
                     SaveCache(parsed);
                     return parsed;
                 }
@@ -99,6 +108,77 @@ public static partial class AntigravityProvider
         return null;
     }
 
+    /// <summary>
+    /// RetrieveUserQuotaSummary: { response: { groups: [{ displayName, buckets: [{ bucketId, window,
+    /// remainingFraction, resetTime, disabled }] }], buckets: [...] } }.
+    /// </summary>
+    public static ProviderSnapshot ParseSummary(string json)
+    {
+        var snap = new ProviderSnapshot { Id = "antigravity", Title = "Antigravity", MeasuredAt = DateTimeOffset.Now };
+        var root = J.Parse(json);
+        var resp = root?["response"] ?? root;
+        var sets = new List<(string? group, JsonArray buckets)>();
+        if (resp?["groups"] is JsonArray groups)
+            foreach (var g in groups)
+                if (g?["buckets"] is JsonArray b && b.Count > 0) sets.Add((J.Str(g["displayName"]), b));
+        if (resp?["buckets"] is JsonArray top && top.Count > 0) sets.Add((null, top));
+        bool manyGroups = sets.Count(s => s.group is not null) > 1;
+
+        var now = DateTimeOffset.Now;
+        var seen = new HashSet<string>();
+        foreach (var (group, buckets) in sets)
+        {
+            foreach (var b in buckets.OfType<JsonObject>())
+            {
+                if (b["disabled"] is JsonValue dv && dv.TryGetValue<bool>(out var disabled) && disabled) continue;
+                // Top-level buckets may repeat the ones inside groups.
+                if (J.Str(b["bucketId"]) is string id && !seen.Add(id)) continue;
+                var minutes = WindowMinutes(J.Str(b["window"]));
+                var label = minutes is not null ? Fmt.WindowLabel(minutes)
+                          : J.Str(b["displayName"]) ?? J.Str(b["window"]) ?? "Лимит";
+                if (manyGroups && group is not null) label = $"{ShortGroup(group)} · {label}";
+                // proto3 JSON omits zero values: no remainingFraction means 0 left, unless the bucket
+                // counts an absolute amount instead (no percentage then).
+                double? pct = J.Num(b["remainingFraction"]) is double f ? f * 100
+                            : b["remainingAmount"] is null ? 0 : null;
+                var reset = J.Time(b["resetTime"]);
+                snap.Windows.Add(new QuotaWindow(label, pct is double p ? Math.Clamp(p, 0, 100) : null,
+                    reset is { } r && r > now ? r : null, minutes));
+            }
+        }
+        snap.Windows = snap.Windows.OrderBy(w => w.Minutes ?? double.MaxValue).ThenBy(w => w.Label).ToList();
+        snap.Status = snap.Windows.Count > 0 ? ProviderStatus.Ready : ProviderStatus.NoData;
+        return snap;
+    }
+
+    [GeneratedRegex(@"^(\d+)\s*(m|min|h|d|w)$", RegexOptions.IgnoreCase)]
+    private static partial Regex WindowRegex();
+
+    /// <summary>"5h" → 300, "weekly" → 10080 and so on; null when unknown.</summary>
+    private static double? WindowMinutes(string? window)
+    {
+        if (window is null) return null;
+        switch (window.Trim().ToLowerInvariant())
+        {
+            case "hourly": return 60;
+            case "daily": return 1440;
+            case "weekly": return 10080;
+            case "monthly": return 43200;
+        }
+        var m = WindowRegex().Match(window.Trim());
+        if (!m.Success) return null;
+        double n = double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        return m.Groups[2].Value.ToLowerInvariant() switch { "h" => n * 60, "d" => n * 1440, "w" => n * 10080, _ => n };
+    }
+
+    /// <summary>"Gemini Models" → "Gemini".</summary>
+    private static string ShortGroup(string group)
+    {
+        var s = Regex.Replace(group, @"\s+models?$", "", RegexOptions.IgnoreCase).Trim();
+        return s.Length > 0 ? s : group;
+    }
+
+    /// <summary>GetUserStatus: per-model quotaInfo (older builds; also the plan name).</summary>
     public static ProviderSnapshot Parse(string json)
     {
         var snap = new ProviderSnapshot { Id = "antigravity", Title = "Antigravity", MeasuredAt = DateTimeOffset.Now };

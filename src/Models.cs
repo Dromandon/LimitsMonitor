@@ -3,8 +3,12 @@ using System.Text.Json.Nodes;
 
 namespace LMonitor;
 
-/// <summary>One quota window, e.g. "5 hours" or "week".</summary>
-public sealed record QuotaWindow(string Label, double? RemainingPercent, DateTimeOffset? ResetsAt);
+/// <summary>One quota window, e.g. "5 hours" or "week". <paramref name="Minutes"/> is the window length when known.</summary>
+public sealed record QuotaWindow(string Label, double? RemainingPercent, DateTimeOffset? ResetsAt, double? Minutes = null)
+{
+    /// <summary>Windows longer than a day (week, 30 days) are "long"; the rest, and unknown ones, are "short".</summary>
+    public bool IsLong => Minutes > 1440;
+}
 
 public enum ProviderStatus { Ready, NoData, NotInstalled, Error }
 
@@ -22,6 +26,14 @@ public sealed class ProviderSnapshot
     public double? MinRemaining =>
         Windows.Where(w => w.RemainingPercent.HasValue).Select(w => w.RemainingPercent!.Value)
                .DefaultIfEmpty(double.NaN).Min() is var m && !double.IsNaN(m) ? m : null;
+
+    /// <summary>The tightest short window (5 hours; or a model's quota when the length is unknown).</summary>
+    public QuotaWindow? ShortWindow => Tightest(Windows.Where(w => !w.IsLong));
+
+    /// <summary>The tightest long window (week, 30 days).</summary>
+    public QuotaWindow? LongWindow => Tightest(Windows.Where(w => w.IsLong));
+
+    private static QuotaWindow? Tightest(IEnumerable<QuotaWindow> ws) => ws.MinBy(w => w.RemainingPercent ?? 101);
 }
 
 public static class AppPaths
@@ -134,6 +146,19 @@ public static class Fmt
         1440 => "Сутки",
         10080 => "Неделя",
         43200 => "30 дней",
+        < 60 => $"{minutes} мин",
+        < 1440 => $"{minutes / 60:0.#} ч",
+        _ => $"{minutes / 1440:0.#} дн",
+    };
+
+    /// <summary>Short caption for a meter on the taskbar strip.</summary>
+    public static string MeterLabel(double? minutes) => minutes switch
+    {
+        null => "",
+        300 => "5 ч",
+        1440 => "сутки",
+        10080 => "неделя",
+        43200 => "30 дн",
         < 60 => $"{minutes} мин",
         < 1440 => $"{minutes / 60:0.#} ч",
         _ => $"{minutes / 1440:0.#} дн",

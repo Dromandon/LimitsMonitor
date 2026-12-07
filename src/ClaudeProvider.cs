@@ -90,19 +90,19 @@ public static class ClaudeProvider
         var now = DateTimeOffset.Now;
         snap.MeasuredAt = J.Time(node["recordedAt"]);
         snap.Plan = J.Str(node["model"]);
-        AddWindow(snap, "5 часов", node["fiveHour"], now);
-        AddWindow(snap, "Неделя", node["sevenDay"], now);
+        AddWindow(snap, "5 часов", 300, node["fiveHour"], now);
+        AddWindow(snap, "Неделя", 10080, node["sevenDay"], now);
         snap.Status = snap.Windows.Count > 0 ? ProviderStatus.Ready : ProviderStatus.NoData;
         if (snap.Windows.Count == 0) snap.Message = "В кэше нет лимитов.";
         return snap;
     }
 
-    private static void AddWindow(ProviderSnapshot snap, string label, JsonNode? w, DateTimeOffset now)
+    private static void AddWindow(ProviderSnapshot snap, string label, double minutes, JsonNode? w, DateTimeOffset now)
     {
         if (w is null || J.Num(w["usedPercentage"]) is not double used) return;
         var reset = J.Time(w["resetsAt"]);
         // The window has already rolled over since the last measurement: the full quota is back.
         double remaining = reset is { } r && r <= now ? 100 : Math.Clamp(100 - used, 0, 100);
-        snap.Windows.Add(new QuotaWindow(label, remaining, reset is { } rr && rr > now ? rr : null));
+        snap.Windows.Add(new QuotaWindow(label, remaining, reset is { } rr && rr > now ? rr : null, minutes));
     }
 }

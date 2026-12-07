@@ -108,6 +108,7 @@ internal sealed class TrayApp : ApplicationContext
                 if (i.Tag is string t) i.Checked = t == _config.StripStyle;
         };
         menu.Items.Add(styleMenu);
+        menu.Items.Add(BuildLimitsMenu());
         menu.Items.Add(_hookItem);
         menu.Items.Add(_autostartItem);
         menu.Items.Add("Открыть папку с данными и настройками", null, (_, _) =>
@@ -141,6 +142,48 @@ internal sealed class TrayApp : ApplicationContext
         _ = CheckEgressAsync();
         _ = RefreshAsync();
         EnsureStrip();
+    }
+
+    /// <summary>"Какие лимиты показывать": strip limits (5 h / week) and which services appear at all.</summary>
+    private ToolStripMenuItem BuildLimitsMenu()
+    {
+        var root = new ToolStripMenuItem("Какие лимиты показывать");
+        root.DropDownItems.Add(new ToolStripMenuItem("На полоске:") { Enabled = false });
+        foreach (var (id, name) in AppConfig.LimitModes)
+        {
+            var item = new ToolStripMenuItem(name) { Tag = "mode:" + id };
+            item.Click += (_, _) =>
+            {
+                _config.StripLimits = id;
+                _config.Save();
+                Redraw();
+            };
+            root.DropDownItems.Add(item);
+        }
+        root.DropDownItems.Add(new ToolStripSeparator());
+        root.DropDownItems.Add(new ToolStripMenuItem("Сервисы (полоска, окно, подсказка):") { Enabled = false });
+        foreach (var (id, name) in new[] { ("claude", "Claude Code"), ("codex", "OpenAI Codex"), ("antigravity", "Antigravity") })
+        {
+            var item = new ToolStripMenuItem(name) { Tag = "svc:" + id };
+            item.Click += (_, _) =>
+            {
+                if (_config.IsShown(id)) _config.HiddenProviders.Add(id);
+                else _config.HiddenProviders.RemoveAll(h => string.Equals(h, id, StringComparison.OrdinalIgnoreCase));
+                _config.Save();
+                Redraw();
+            };
+            root.DropDownItems.Add(item);
+        }
+        root.DropDownOpening += (_, _) =>
+        {
+            foreach (var i in root.DropDownItems.OfType<ToolStripMenuItem>())
+            {
+                if (i.Tag is not string t) continue;
+                if (t.StartsWith("mode:")) i.Checked = t[5..] == _config.StripLimits;
+                else if (t.StartsWith("svc:")) i.Checked = _config.IsShown(t[4..]);
+            }
+        };
+        return root;
     }
 
     private void ApplyTimers()
@@ -336,8 +379,9 @@ internal sealed class TrayApp : ApplicationContext
     private void UpdateTray()
     {
         // The icon number: Claude's tightest window; if Claude has no data, the tightest of the rest.
-        var claude = _snaps.FirstOrDefault(s => s.Id == "claude");
-        double? value = claude?.MinRemaining ?? _snaps.Select(s => s.MinRemaining).Where(v => v.HasValue).DefaultIfEmpty(null).Min();
+        var shown = _config.Shown(_snaps);
+        var claude = shown.FirstOrDefault(s => s.Id == "claude");
+        double? value = claude?.MinRemaining ?? shown.Select(s => s.MinRemaining).Where(v => v.HasValue).DefaultIfEmpty(null).Min();
 
         bool blocked = _guard.State == LeakGuard.GuardState.Leak ||
                        (_egress is not null && _egress.All.Any(p => _config.IsBlocked(p.Country)));
@@ -345,7 +389,7 @@ internal sealed class TrayApp : ApplicationContext
         SetIcon(MakeIcon(value is null ? "–" : ((int)Math.Round(value.Value)).ToString(), color, blocked));
 
         var lines = new List<string>();
-        foreach (var s in _snaps)
+        foreach (var s in shown)
         {
             if (s.Windows.Count == 0) { lines.Add($"{Short(s.Title)}: нет данных"); continue; }
             lines.Add($"{Short(s.Title)}: " + string.Join(" · ", s.Windows.Take(2).Select(w => $"{ShortLabel(w.Label)} {w.RemainingPercent:0}%")));

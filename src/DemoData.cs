@@ -18,8 +18,8 @@ internal static class DemoData
                 Id = "claude", Title = "Claude Code", Status = ProviderStatus.Ready, Plan = "Claude", MeasuredAt = now.AddMinutes(-1),
                 Windows =
                 {
-                    new QuotaWindow("5 часов", 72, now.AddHours(2).AddMinutes(14)),
-                    new QuotaWindow("Неделя", 38, now.AddDays(3).AddHours(5)),
+                    new QuotaWindow("5 часов", 72, now.AddHours(2).AddMinutes(14), 300),
+                    new QuotaWindow("Неделя", 38, now.AddDays(3).AddHours(5), 10080),
                 },
             },
             new()
@@ -27,14 +27,18 @@ internal static class DemoData
                 Id = "codex", Title = "OpenAI Codex", Status = ProviderStatus.Ready, Plan = "тариф plus", MeasuredAt = now.AddMinutes(-20),
                 Windows =
                 {
-                    new QuotaWindow("5 часов", 91, now.AddHours(3)),
-                    new QuotaWindow("Неделя", 64, now.AddDays(4)),
+                    new QuotaWindow("5 часов", 91, now.AddHours(3), 300),
+                    new QuotaWindow("Неделя", 64, now.AddDays(4), 10080),
                 },
             },
             new()
             {
                 Id = "antigravity", Title = "Antigravity", Status = ProviderStatus.Ready, Plan = "Pro", MeasuredAt = now,
-                Windows = { new QuotaWindow("Gemini Pro", 15, now.AddHours(1).AddMinutes(40)) },
+                Windows =
+                {
+                    new QuotaWindow("5 часов", 15, now.AddHours(1).AddMinutes(40), 300),
+                    new QuotaWindow("Неделя", 57, now.AddDays(5).AddHours(2), 10080),
+                },
             },
         };
     }

@@ -19,8 +19,9 @@ If your VPN leaks into a blocked country, LMonitor closes Claude for you.
 
 - **Remaining limits** in percent, with reset times:
   - Claude Code: the 5-hour window and the weekly limit (Claude Desktop's Code tab and the terminal CLI);
-  - OpenAI Codex: desktop app and CLI, any plan including free;
-  - Antigravity: per-model quotas while Antigravity is running.
+  - OpenAI Codex: desktop app and CLI, any plan including free (5 hours and week; 30 days on free);
+  - Antigravity: the 5-hour window and the weekly limit while Antigravity is running.
+- **Choose what to show**: both limits on the strip, only the 5-hour ones, only the weekly ones or the tightest; any service can be hidden.
 - **VPN check**: which country `api.anthropic.com`, `claude.ai` and `chatgpt.com` see you in, and whether a VPN adapter is up.
 - **VPN leak guard**: when Anthropic sees you in a blocked country, or the VPN adapter disappears, LMonitor kills
   Claude and shows a large red warning. It keeps closing Claude until both Anthropic hosts report an allowed country again.

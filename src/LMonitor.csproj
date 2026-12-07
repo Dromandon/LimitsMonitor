@@ -13,7 +13,7 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
 
-    <Version>1.0.1</Version>
+    <Version>1.1.0</Version>
     <Product>LMonitor</Product>
     <AssemblyTitle>LMonitor — лимиты ИИ и проверка VPN</AssemblyTitle>
     <Description>Tray app and taskbar strip for Claude Code, OpenAI Codex and Antigravity limits, with a VPN leak guard.</Description>
