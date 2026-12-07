@@ -289,30 +289,41 @@ internal sealed class InstallerForm : Form
             Text = t, AutoSize = true, MaximumSize = new Size(460, 0), Margin = new Padding(0, 0, 0, 10),
             Font = bold ? new Font(Font.FontFamily, 12f, FontStyle.Bold) : Font, ForeColor = c ?? SystemColors.ControlText,
         };
-        CheckBox Check(string t, string hint) => new()
+        // A CheckBox does not wrap long text, so each option is a short checkbox plus a wrapping hint label.
+        CheckBox Option(string title, string hint)
         {
-            Text = t + "\n" + hint, Checked = true, AutoSize = true, MaximumSize = new Size(460, 0),
-            Margin = new Padding(0, 0, 0, 8), CheckAlign = ContentAlignment.TopLeft, TextAlign = ContentAlignment.TopLeft,
-        };
+            var box = new CheckBox { Text = title, Checked = true, AutoSize = true, Margin = new Padding(0, 4, 0, 0) };
+            var note = new Label
+            {
+                Text = hint, AutoSize = true, MaximumSize = new Size(440, 0), Margin = new Padding(20, 0, 0, 8),
+                ForeColor = SystemColors.GrayText,
+            };
+            note.Click += (_, _) => { if (box.Enabled) box.Checked = !box.Checked; };
+            layout.Controls.Add(box);
+            layout.Controls.Add(note);
+            return box;
+        }
 
         layout.Controls.Add(Text_("LMonitor — лимиты ИИ и проверка VPN", bold: true));
         layout.Controls.Add(Text_("Показывает остаток лимитов Claude Code, OpenAI Codex и Antigravity и страну, из которой " +
                                   "вас видят Claude и ChatGPT. Значок в трее и полоска на панели задач."));
         layout.Controls.Add(Text_($"Папка: {Installer.InstallDir}\nПрава администратора не нужны.", c: SystemColors.GrayText));
 
-        _autostart = Check("Запускать вместе с Windows", "Можно изменить в меню значка.");
-        _hook = Check("Подключить Claude Code в терминале",
+        _autostart = Option("Запускать вместе с Windows", "Можно изменить в меню значка.");
+        _hook = Option("Подключить Claude Code в терминале",
             "Добавит строку состояния в ~/.claude/settings.json, только если там нет своей. Копия: settings.json.lmonitor-backup.");
-        _mod = Check("Установить мод для Claude Desktop",
+        _mod = Option("Установить мод для Claude Desktop",
             "Без него лимиты Claude из вкладки Code в приложении не видны. Ставится командой claude plugin install.");
-        _guard = Check("Защита от утечки VPN",
+        _guard = Option("Защита от утечки VPN",
             "Если Anthropic видит вас из заблокированной страны или пропал VPN-адаптер, LMonitor закроет Claude и покажет предупреждение.");
-        layout.Controls.AddRange(new Control[] { _autostart, _hook, _mod, _guard });
 
         _status = Text_("", c: SystemColors.GrayText);
         layout.Controls.Add(_status);
 
-        var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Width = 460, Margin = new Padding(0, 6, 0, 0) };
+        var buttons = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.RightToLeft, AutoSize = false, Size = new Size(460, 34), Margin = new Padding(0, 6, 0, 0),
+        };
         _cancel = new Button { Text = "Отмена", AutoSize = true, DialogResult = DialogResult.Cancel };
         _install = new Button { Text = update ? "Обновить" : "Установить", AutoSize = true };
         _install.Click += async (_, _) => await DoInstall();
@@ -325,6 +336,20 @@ internal sealed class InstallerForm : Form
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         AcceptButton = _install;
         CancelButton = _cancel;
+    }
+
+    /// <summary>Dev aid: draw the window into a PNG without showing it.</summary>
+    public void RenderTo(string path)
+    {
+        // Child controls only draw into a bitmap once shown, so show the window off-screen first.
+        StartPosition = FormStartPosition.Manual;
+        Location = new Point(-5000, -5000);
+        ShowInTaskbar = false;
+        Show();
+        Application.DoEvents();
+        using var bmp = new Bitmap(Width, Height);
+        DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
+        bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
     }
 
     private async Task DoInstall()

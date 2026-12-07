@@ -30,6 +30,13 @@ internal static class Program
             else MessageBox.Show(string.Join("\n", log), "Удаление LMonitor", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 0;
         }
+        if (Array.IndexOf(args, "--render-installer") is int ii and >= 0 && ii + 1 < args.Length)
+        {
+            ApplicationConfiguration.Initialize();
+            using var form = new InstallerForm();
+            form.RenderTo(args[ii + 1]);
+            return 0;
+        }
         if (Array.IndexOf(args, "--make-icon") is int mi and >= 0 && mi + 1 < args.Length)
         {
             DemoData.WriteIco(args[mi + 1]);
