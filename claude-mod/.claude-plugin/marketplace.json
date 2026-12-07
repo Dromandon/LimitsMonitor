@@ -1,0 +1,5 @@
+{
+  "name": "lmonitor-local",
+  "owner": { "name": "LMonitor" },
+  "plugins": [{ "name": "lmonitor-bridge", "source": "./lmonitor-bridge" }]
+}

@@ -1,0 +1,34 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>LMonitor</AssemblyName>
+    <RootNamespace>LMonitor</RootNamespace>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+
+    <Version>1.0.0</Version>
+    <Product>LMonitor</Product>
+    <AssemblyTitle>LMonitor — лимиты ИИ и проверка VPN</AssemblyTitle>
+    <Description>Tray app and taskbar strip for Claude Code, OpenAI Codex and Antigravity limits, with a VPN leak guard.</Description>
+    <Company>LimitsMonitor</Company>
+    <Copyright>MIT License</Copyright>
+    <RepositoryUrl>https://github.com/Dromandon/LimitsMonitor</RepositoryUrl>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Management" Version="8.0.0" />
+  </ItemGroup>
+
+  <!-- The Claude mod travels inside the exe; the installer unpacks it next to the installed program. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\claude-mod\**\*" LogicalName="claude-mod/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

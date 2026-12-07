@@ -1,0 +1,7 @@
+﻿{
+  "name": "lmonitor-bridge",
+  "version": "0.2.0",
+  "description": "Writes Claude rate-limit usage (5h / 7d) to %USERPROFILE%\\.lmonitor\\claude-usage.json for the LMonitor tray app",
+  "license": "MIT"
+}
+

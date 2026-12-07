@@ -1,0 +1,53 @@
+name: Release
+
+# Push a tag like v1.0.1 (matching <Version> in src/LMonitor.csproj) to build the installer and publish a release.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Check that the tag matches the project version
+        shell: pwsh
+        run: |
+          [xml]$proj = Get-Content src/LMonitor.csproj -Raw
+          $version = @($proj.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ })[0]
+          if ("v$version" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} does not match <Version>$version</Version>" }
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Build
+        shell: pwsh
+        run: ./build-release.ps1
+
+      - name: Release notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          $lines = Get-Content CHANGELOG.md -Encoding UTF8
+          $start = [array]::FindIndex($lines, [Predicate[string]]{ param($l) $l -match "^## \[?$([regex]::Escape($env:VERSION))\]?" })
+          $notes = if ($start -ge 0) {
+            $rest = $lines[($start + 1)..($lines.Length - 1)]
+            $end = [array]::FindIndex($rest, [Predicate[string]]{ param($l) $l -match '^## ' })
+            if ($end -gt 0) { $rest[0..($end - 1)] } elseif ($end -eq 0) { @() } else { $rest }
+          } else { @("LMonitor $env:VERSION") }
+          $notes += ''
+          $notes += '**Установка:** скачайте `LMonitor-' + $env:VERSION + '-win-x64.exe` ниже и запустите. Подробно: [docs/install.md](https://github.com/${{ github.repository }}/blob/main/docs/install.md).'
+          $notes | Set-Content release-notes.md -Encoding UTF8
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: LMonitor ${{ env.VERSION }}
+          body_path: release-notes.md
+          files: |
+            dist/LMonitor-${{ env.VERSION }}-win-x64.exe
+            dist/LMonitor-${{ env.VERSION }}-win-x64.exe.sha256
